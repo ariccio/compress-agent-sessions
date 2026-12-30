@@ -26,7 +26,8 @@ export PATH="${PATH:-}:/bin:/usr/bin:/usr/local/bin:/opt/homebrew/bin"
 # ────────────────────────────────────────────────────────────────────────────
 
 readonly SCRIPT_NAME="compress-agent-sessions"
-readonly SCRIPT_VERSION="0.3.3"
+readonly SCRIPT_VERSION="0.3.4"
+readonly EX_UNAVAILABLE=69  # sysexits(3): service unavailable
 readonly SCRIPT_DIR="${0:A:h}"
 readonly SCRIPT_ROOT="${SCRIPT_DIR:h}"
 
@@ -34,6 +35,20 @@ log_info()  { [[ "${QUIET:-0}" == "1" ]] || printf '[%s] %s\n' "$SCRIPT_NAME" "$
 log_warn()  { printf '[%s] warning: %s\n' "$SCRIPT_NAME" "$*" >&2 ; }
 log_error() { printf '[%s] error: %s\n' "$SCRIPT_NAME" "$*" >&2 ; }
 log_debug() { [[ "${VERBOSE:-0}" == "1" ]] && printf '[%s] debug: %s\n' "$SCRIPT_NAME" "$*" >&2 ; return 0 ; }
+
+# compress and restore replace user files without checking the new contents
+# first. main() refuses both before it touches the filesystem, which leaves
+# cmd_compress and cmd_restore unreachable. Do not re-enable either one until
+# each result is verified before it replaces the original.
+explain_disabled_subcommand() {
+  local subcommand="$1"
+  log_error "'$subcommand' is disabled in v$SCRIPT_VERSION. No files were changed."
+  log_error "  v0.3.0 through v0.3.3 can silently replace a file with an empty (0-byte) one:"
+  log_error "    1. The ditto fallback replaces the original without checking ditto's output."
+  log_error "    2. Applesauce is run without --verify; see https://github.com/Dr-Emann/applesauce/issues/267"
+  log_error "  Files that are already compressed stay readable without this tool."
+  log_error "  Details: README.md, or https://github.com/ariccio/compress-agent-sessions#readme"
+}
 
 # Loud unsuppressible stderr banner about the chflags+decmpfs data-loss risk.
 # Emitted at start of every compress/restore invocation, even with --quiet.
@@ -66,10 +81,10 @@ Usage:
 
 Subcommands (default: estimate):
   estimate   Predict savings without touching files
-  compress   Apply compression to eligible files
+  compress   DISABLED in this version (exits 69); see README.md
   list       Show eligible files and per-file skip reasons
   stats      Print historical/cumulative savings from the ledger
-  restore    Decompress files previously compressed by this tool
+  restore    DISABLED in this version (exits 69); see README.md
 
 Options:
   --age-days N              Only files older than N days (default: 14)
@@ -93,7 +108,7 @@ Environment overrides:
   XDG_STATE_HOME            Base for ledger directory (default: \$HOME/.local/state)
 
 Paths (override auto-discovery):
-  $SCRIPT_NAME compress ~/.codex/sessions/2026/01
+  $SCRIPT_NAME list ~/.codex/sessions/2026/01
 
 See README.md for the full manual.
 USAGE
@@ -1231,6 +1246,13 @@ main() {
       *)                      positional+=("$1"); shift ;;
     esac
   done
+
+  case "$subcommand" in
+    compress|restore)
+      explain_disabled_subcommand "$subcommand"
+      return $EX_UNAVAILABLE
+      ;;
+  esac
 
   TARGET_PATHS=("${positional[@]}")
 

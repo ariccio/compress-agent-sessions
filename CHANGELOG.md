@@ -5,6 +5,19 @@ All notable changes to `compress-agent-sessions` will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4] — 2026-12-30
+
+Safety release. `compress` and `restore` are disabled because v0.3.0 through v0.3.3 can silently replace a file with an empty (0-byte) one. No real transcript is known to have been lost. See the warning at the top of the README.
+
+### Changed
+- `compress` and `restore`, including with `--dry-run`, now print the reason and exit 69 (`EX_UNAVAILABLE`) before touching the filesystem. They stay disabled while a safer rewrite is evaluated.
+- `estimate`, `list`, `stats`, `--help` and `--version` still work. Files that are already compressed stay readable without this tool.
+- The smoke test now checks the refusals. The assertions that needed a working `compress` or `restore` are removed.
+
+### Known problems in v0.3.0 through v0.3.3
+- The `ditto` fallback (used when neither `applesauce` nor `afsctool` is installed, or with `--tool ditto`) moves `ditto`'s output over the original without checking its size. In a contained test, `ditto` exited 0 and left an empty file. The trigger is not known.
+- Applesauce is run without `--verify`. Without it, Applesauce can replace a file with an empty one if macOS silently refuses to set `UF_COMPRESSED`: [Dr-Emann/applesauce#267](https://github.com/Dr-Emann/applesauce/issues/267).
+
 ## [0.3.3] — 2026-05-08
 
 Four LOW polish fixes from Claude review #3 on v0.3.2 (verdict: LGTM with minor follow-ups).

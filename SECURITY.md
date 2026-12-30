@@ -24,8 +24,8 @@ into other tooling.
 **Reports of this behavior as a CVE will be closed with `wontfix:platform`.**
 
 If you need to mutate flags on a compressed file, decompress first via
-`applesauce decompress` or `compress-agent-sessions restore <path>`, then
-mutate flags, then re-compress if desired.
+`applesauce decompress`, then mutate flags. (`compress-agent-sessions restore`
+is disabled in v0.3.4.)
 
 ### Genuinely security-relevant cases
 

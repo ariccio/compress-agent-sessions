@@ -3,6 +3,9 @@
 <!--
   Weekly-run launchd template for compress-agent-sessions.
 
+  DO NOT INSTALL WITH v0.3.4: this job runs `compress`, which is disabled and
+  exits 69. With v0.3.0 through v0.3.3 it can lose data. See README.md.
+
   To install:
     1. Edit ProgramArguments path below to match your install location.
     2. mkdir -p ~/Library/LaunchAgents

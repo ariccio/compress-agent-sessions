@@ -69,65 +69,76 @@ else
   fail "estimate did not report 3 candidates"
 fi
 
-# ---- test 2: compress shrinks physical size, keeps content identical --------
+# ---- test 2: compress and restore refuse, and change nothing ----------------
 
-reference="${FIXTURE_ROOT}/reference.jsonl"
-cp -- "$FAKE_CODEX/20/session-1.jsonl" "$reference"
-ref_apparent=$(stat -f '%z' -- "$reference")
+readonly ISSUE_URL="https://github.com/Dr-Emann/applesauce/issues/267"
 
-compress_out=$("$BIN" compress --age-days 14 --ledger-dir "$LEDGER_ROOT" "$FAKE_CODEX" 2>&1)
-printf '%s\n' "$compress_out" | sed 's/^/  /'
+# Inode, size, mtime and flags catch a replaced file even if its bytes match.
+fixture_state() {
+  stat -f '%N %i %z %m %Sf' -- "$FAKE_CODEX/20/"*.jsonl
+  shasum -a 256 -- "$FAKE_CODEX/20/"*.jsonl
+}
 
-after_apparent=$(stat -f '%z' -- "$FAKE_CODEX/20/session-1.jsonl")
-after_blocks=$(stat -f '%b' -- "$FAKE_CODEX/20/session-1.jsonl")
-after_physical=$((after_blocks * 512))
+assert_refused() {
+  local label="$1"; shift
+  local state_before state_after refusal_out refusal_status
+  state_before=$(fixture_state)
+  set +e; refusal_out=$("$BIN" "$@" --ledger-dir "$LEDGER_ROOT" "$FAKE_CODEX" 2>&1); refusal_status=$?; set -e
+  state_after=$(fixture_state)
 
-[[ "$after_apparent" == "$ref_apparent" ]] \
-  && pass "compressed apparent size unchanged ($after_apparent bytes)" \
-  || fail "compressed apparent size changed: $ref_apparent -> $after_apparent"
+  if (( refusal_status != 69 )); then
+    printf '%s\n' "$refusal_out"
+    fail "$label: expected exit 69, got $refusal_status"
+  fi
+  [[ "$refusal_out" == *"is disabled in v0.3.4"* ]] || fail "$label: message does not say it is disabled"
+  [[ "$refusal_out" == *"$ISSUE_URL"* ]] || fail "$label: message does not link $ISSUE_URL"
+  [[ "$refusal_out" == *"README.md"* ]] || fail "$label: message does not point to README.md"
+  [[ "$state_after" == "$state_before" ]] || fail "$label: fixture files changed"
+  [[ ! -e "$LEDGER_ROOT" ]] || fail "$label: ledger was written"
+  pass "$label: exit 69, links the issue, changes nothing"
+}
 
-(( after_physical < after_apparent )) \
-  && pass "physical size shrunk: $after_apparent -> $after_physical bytes" \
-  || fail "physical size NOT smaller: apparent=$after_apparent physical=$after_physical"
+assert_refused "compress" compress --age-days 14
+assert_refused "compress --quiet" compress --age-days 14 --quiet
+assert_refused "compress --dry-run" compress --age-days 14 --dry-run
+assert_refused "compress --tool ditto" compress --age-days 14 --tool ditto
+assert_refused "restore" restore
+assert_refused "restore --confirm-destructive" restore --confirm-destructive
+assert_refused "restore --dry-run" restore --dry-run
 
-diff -q -- "$reference" "$FAKE_CODEX/20/session-1.jsonl" >/dev/null \
-  && pass "compressed file content is byte-identical to reference" \
-  || fail "compressed file content differs from reference"
+# ---- test 3: version is consistent ------------------------------------------
 
-compressed_flags=$(stat -f '%Sf' -- "$FAKE_CODEX/20/session-1.jsonl" 2>/dev/null)
-if [[ "$compressed_flags" == *compressed* ]]; then
-  pass "UF_COMPRESSED flag present on compressed file (flags=$compressed_flags)"
-else
-  fail "UF_COMPRESSED flag missing from compressed file (flags=$compressed_flags)"
-fi
+version_out=$("$BIN" --version)
+version_file=$(< "$REPO_ROOT/.version")
+[[ "$version_out" == "compress-agent-sessions 0.3.4" ]] \
+  && pass "--version prints 0.3.4" \
+  || fail "--version printed: $version_out"
+[[ "$version_file" == "0.3.4" ]] \
+  && pass ".version matches" \
+  || fail ".version holds: $version_file"
 
-# ---- test 3: re-compress skips already-compressed files ---------------------
+# ---- test 4: --help exits 0, also after a disabled subcommand ---------------
 
-second_out=$("$BIN" compress --age-days 14 --ledger-dir "$LEDGER_ROOT" "$FAKE_CODEX" 2>&1)
-if echo "$second_out" | grep -q 'skip:already-compressed = 3'; then
-  pass "re-compress skips 3 already-compressed files"
-else
-  printf '%s\n' "$second_out"
-  fail "re-compress did not skip already-compressed"
-fi
+for help_args in "--help" "compress --help" "restore --help"; do
+  set +e; help_check_out=$("$BIN" ${=help_args} 2>&1); help_status=$?; set -e
+  if (( help_status == 0 )) && [[ "$help_check_out" == *"DISABLED in this version"* ]]; then
+    pass "'$help_args' exits 0 and marks the disabled subcommands"
+  else
+    printf '%s\n' "$help_check_out"
+    fail "'$help_args' failed (status=$help_status)"
+  fi
+done
 
-# ---- test 4: restore removes decmpfs xattr ----------------------------------
+# ---- test 5: stats still reads a ledger written by an earlier version -------
 
-restore_out=$("$BIN" restore --ledger-dir "$LEDGER_ROOT" "$FAKE_CODEX" 2>&1)
-printf '%s\n' "$restore_out" | sed 's/^/  /'
-
-restored_flags=$(stat -f '%Sf' -- "$FAKE_CODEX/20/session-1.jsonl" 2>/dev/null)
-if [[ "$restored_flags" == *compressed* ]]; then
-  fail "restore left compressed flag present (flags=$restored_flags)"
-else
-  pass "restore cleared compressed flag"
-fi
-
-diff -q -- "$reference" "$FAKE_CODEX/20/session-1.jsonl" >/dev/null \
-  && pass "restored file content is byte-identical to reference" \
-  || fail "restored file content differs from reference"
-
-# ---- test 5: stats reflects at least one compress run -----------------------
+mkdir -p "$LEDGER_ROOT/runs"
+printf '%s\n' \
+  'first_run=2026-05-01T00:00:00Z' \
+  'last_run=2026-05-01T00:00:00Z' \
+  'total_runs=1' \
+  'total_files_compressed=3' \
+  'total_bytes_saved=1000' > "$LEDGER_ROOT/cumulative.txt"
+printf '{}\n' > "$LEDGER_ROOT/runs/2026-05-01T00:00:00Z.json"
 
 stats_out=$("$BIN" stats --ledger-dir "$LEDGER_ROOT" 2>&1)
 if echo "$stats_out" | grep -Eq 'runs:[[:space:]]+[1-9]'; then
@@ -245,61 +256,7 @@ else
   fail "--allow-system-paths did NOT bypass denylist (status=$override_status)"
 fi
 
-# ---- test 12: --confirm-destructive gating with LIVE decmpfs flag count ---
-flag_fixture="$FIXTURE_ROOT/flag-101"
-mkdir -p "$flag_fixture/sessions"
-for k in {1..101}; do
-  for j in {1..150}; do
-    printf '{"seq":%d,"content":"the quick brown fox jumps over the lazy dog"}\n' "$j"
-  done > "$flag_fixture/sessions/file-$k.jsonl"
-done
-for f in "$flag_fixture/sessions/"*.jsonl; do
-  touch -t "$old_ts" -- "$f"
-done
-
-"$BIN" compress --age-days 14 --ledger-dir "$LEDGER_ROOT" "$flag_fixture" >/dev/null 2>&1 \
-  || fail "fixture compress (precondition for test 12) failed"
-
-# Sanity: count flagged files. If <101, the compress backend silently no-op'd
-# and the gate test below would be meaningless.
-flagged_count=0
-for f in "$flag_fixture/sessions/"*.jsonl; do
-  flags=$(stat -f '%Sf' -- "$f" 2>/dev/null) || continue
-  [[ "$flags" == *compressed* ]] && flagged_count=$((flagged_count + 1))
-done
-if (( flagged_count < 101 )); then
-  printf '[smoke] only %d of 101 fixture files acquired decmpfs flag — backend may have no-opd\n' "$flagged_count" >&2
-  fail "test 12 precondition: need 101 flagged files, got $flagged_count"
-fi
-
-# Gate must REFUSE without --confirm-destructive.
-set +e; gate_refuse_out=$("$BIN" restore --ledger-dir "$LEDGER_ROOT" "$flag_fixture" 2>&1); gate_refuse_status=$?; set -e
-if (( gate_refuse_status != 0 )) && echo "$gate_refuse_out" | grep -q '>100 decmpfs-compressed files'; then
-  pass "restore gated without --confirm-destructive (>100 flagged files)"
-else
-  printf '%s\n' "$gate_refuse_out"
-  fail "restore did NOT gate on >100 flagged files (status=$gate_refuse_status)"
-fi
-
-# Gate must ALSO refuse for --dry-run.
-set +e; dry_refuse_out=$("$BIN" restore --dry-run --ledger-dir "$LEDGER_ROOT" "$flag_fixture" 2>&1); dry_refuse_status=$?; set -e
-if (( dry_refuse_status != 0 )) && echo "$dry_refuse_out" | grep -q '>100 decmpfs-compressed files'; then
-  pass "restore --dry-run respects gate (no mutation, still gated)"
-else
-  printf '%s\n' "$dry_refuse_out"
-  fail "restore --dry-run did NOT respect gate (status=$dry_refuse_status)"
-fi
-
-# Gate must PASS with --confirm-destructive.
-set +e; gate_pass_out=$("$BIN" restore --confirm-destructive --ledger-dir "$LEDGER_ROOT" "$flag_fixture" 2>&1); gate_pass_status=$?; set -e
-if (( gate_pass_status == 0 )); then
-  pass "restore proceeds with --confirm-destructive"
-else
-  printf '%s\n' "$gate_pass_out"
-  fail "restore failed even with --confirm-destructive (status=$gate_pass_status)"
-fi
-
-# ---- test 13: non-destructive subcommands smoke (cross-coupling guard) ----
+# ---- test 12: non-destructive subcommands smoke (cross-coupling guard) ----
 for cmd in estimate list stats; do
   case "$cmd" in
     stats) extra_args=() ;;

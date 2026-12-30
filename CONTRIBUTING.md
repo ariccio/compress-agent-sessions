@@ -26,7 +26,7 @@ can stay alive and minimal. Forks are encouraged.
 1. **Linked issue.** No issue, no review. Open the issue first.
 2. **Smoke-test assertion.** If your fix changes observable behavior, add an
    assertion to `tests/smoke.zsh`. The test file is your contract.
-3. **`zsh tests/smoke.zsh` passes locally.** All 24 assertions must remain
+3. **`zsh tests/smoke.zsh` passes locally.** All assertions must remain
    green. Tests are local-only — there is no CI by design.
 4. **CHANGELOG entry.** Prepend a new `## [X.Y.Z] — YYYY-MM-DD` heading with
    `### Fixed` describing the bug and the fix.
@@ -40,9 +40,9 @@ This is a single zsh script with one test file. There is no build step.
     cd compress-agent-sessions
     zsh tests/smoke.zsh
 
-The smoke test creates a synthetic `$TMPDIR` fixture, exercises every
-subcommand and defensive check, and asserts a 5×+ compression ratio on the
-synthetic JSONL payload. It does not touch real user data.
+The smoke test creates a synthetic `$TMPDIR` fixture, exercises the read-only
+subcommands and defensive checks, and asserts that `compress` and `restore`
+refuse to run. It does not change real user data.
 
 ## What "best-effort" means
 
